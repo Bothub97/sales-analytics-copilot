@@ -11,7 +11,7 @@ All data is **synthetic**: 197K B2B orders, Jan 2023 – Dec 2024.
 | **Ask your sales data** | Type a question like *"Top 5 products by profit in 2024"*. The local LLM writes SQL. A **safety guard** allows only one read-only `SELECT` and adds a row limit. DuckDB runs it, and if it fails the database error is fed back for **self-correction**. The answer comes back as a sentence, a table, an auto chart and the SQL. |
 | **AI insights (grounded)** | Python computes the key facts with exact numbers. The LLM only rewrites them as manager-ready insights with actions. A **number check** rejects any figure that isn't in the computed facts and falls back to the facts. |
 
-The text-to-SQL engine is reused from my [UPI Analytics Agent](../upi-analytics-agent): one agent, two business domains.
+The text-to-SQL engine is reused from my [UPI Analytics Agent](https://github.com/Bothub97/upi-analytics-agent): one agent, two business domains.
 
 ## Planted business stories (the dashboard surfaces them)
 - Steady growth with a Q4 peak every year.
