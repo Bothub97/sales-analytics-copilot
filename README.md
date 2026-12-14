@@ -32,7 +32,7 @@ The text-to-SQL engine is reused from my [UPI Analytics Agent](../upi-analytics-
 - share of total with a scalar subquery
 - comparing periods with `FILTER` instead of self-joins
 
-These rules fixed 6 questions but caused 3 regressions, e.g. the model added a year filter that wasn't asked for. The remaining errors are limits of a 1.7B model. The next step is a larger code model (e.g. `qwen2.5-coder:7b`), which needs only the `COPILOT_MODEL` env var.
+These rules fixed 5 questions but caused 2 regressions, e.g. the model added a year filter that wasn't asked for. The remaining errors are limits of a 1.7B model. The next step is a larger code model (e.g. `qwen2.5-coder:7b`), which needs only the `COPILOT_MODEL` env var.
 
 The AI-insights number check passed in 3/3 runs after the redesign. Before it, the LLM had misquoted revenue growth (19.6% instead of 27.5%).
 
