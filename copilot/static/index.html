@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales Analytics Copilot</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  :root { --ink:#1f2933; --muted:#64748b; --line:#e2e8f0; --bg:#f6f8fb; --card:#fff; --accent:#2563eb; --good:#15803d; --bad:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: "Segoe UI", system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; justify-content:space-between; align-items:center; padding:16px 28px; background:#0f172a; color:#fff; }
+  header h1 { font-size:20px; margin:0; } header small { color:#94a3b8; }
+  .yr button { background:#1e293b; color:#cbd5e1; border:1px solid #334155; padding:6px 14px; border-radius:6px; cursor:pointer; margin-left:6px; }
+  .yr button.on { background:var(--accent); color:#fff; border-color:var(--accent); }
+  main { padding:20px 28px; max-width:1300px; margin:auto; }
+  .kpis { display:grid; grid-template-columns:repeat(5,1fr); gap:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .kpi .v { font-size:24px; font-weight:700; margin-top:4px; } .kpi .l { color:var(--muted); font-size:13px; }
+  .kpi .d { font-size:12.5px; margin-top:4px; } .up { color:var(--good); } .down { color:var(--bad); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
+  .wide { grid-column: span 2; }
+  h3 { margin:0 0 10px; font-size:15px; }
+  canvas { max-height:280px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:right; }
+  th:first-child, td:first-child { text-align:left; } th { color:var(--muted); font-weight:600; }
+  .flag { color:var(--bad); font-weight:600; }
+  .ask { display:flex; gap:8px; } .ask input { flex:1; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-size:14px; }
+  .btn { background:var(--accent); color:#fff; border:0; padding:10px 16px; border-radius:8px; cursor:pointer; font-size:14px; }
+  .btn:disabled { opacity:.6; cursor:wait; }
+  .chips span { display:inline-block; margin:8px 6px 0 0; padding:4px 10px; background:#eef2ff; color:#3730a3; border-radius:999px; font-size:12.5px; cursor:pointer; }
+  pre { background:#0f172a; color:#e2e8f0; padding:10px; border-radius:8px; font-size:12px; overflow:auto; }
+  .answer { margin:12px 0; font-size:14.5px; } .meta { color:var(--muted); font-size:12px; }
+  #insights { white-space:pre-wrap; font-size:14px; line-height:1.5; }
+  @media (max-width:900px) { .kpis { grid-template-columns:repeat(2,1fr); } .grid { grid-template-columns:1fr; } .wide { grid-column:auto; } }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Sales Analytics Copilot</h1><small>Synthetic B2B sales data · dashboard + ask-in-English</small></div>
+  <div class="yr"><button data-y="2023">2023</button><button data-y="2024" class="on">2024</button></div>
+</header>
+<main>
+  <div class="kpis" id="kpis"></div>
+
+  <div class="grid">
+    <div class="card wide">
+      <h3>Ask your sales data</h3>
+      <div class="ask"><input id="q" placeholder="e.g. Top 5 products by profit in 2024"><button class="btn" id="go">Ask</button></div>
+      <div class="chips" id="chips"></div>
+      <div id="result"></div>
+    </div>
+    <div class="card wide"><h3>Monthly revenue and profit</h3><canvas id="cMonthly"></canvas></div>
+    <div class="card"><h3>Region revenue: H1 vs H2</h3><canvas id="cRegion"></canvas></div>
+    <div class="card"><h3>Category revenue and margin</h3><canvas id="cCat"></canvas></div>
+    <div class="card"><h3>Sales reps</h3><div id="reps"></div></div>
+    <div class="card"><h3>Segment × channel revenue</h3><canvas id="cSeg"></canvas></div>
+    <div class="card wide">
+      <h3>AI insights <button class="btn" id="ins" style="padding:5px 12px;font-size:13px;margin-left:8px">Generate</button></h3>
+      <div id="insights" class="meta">Click Generate: a local LLM summarises the numbers on this page.</div>
+    </div>
+  </div>
+</main>
+<script>
+let year = 2024, charts = {};
+const money = v => '$' + (Math.abs(v) >= 1e6 ? (v/1e6).toFixed(2) + 'M' : Math.round(v).toLocaleString());
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const PALETTE = ['#2563eb','#0d9488','#d97706','#7c3aed','#db2777'];
+
+function chart(id, cfg) { if (charts[id]) charts[id].destroy(); charts[id] = new Chart(document.getElementById(id), cfg); }
+
+async function loadDashboard() {
+  const d = await (await fetch('/api/dashboard?year=' + year)).json();
+  const k = d.kpis[0], p = d.kpis_prev[0];
+  const tiles = [['Revenue','revenue',money],['Profit','profit',money],['Margin','margin_pct',v=>v+'%'],['Orders','orders',v=>v.toLocaleString()],['Avg order value','avg_order_value',money]];
+  document.getElementById('kpis').innerHTML = tiles.map(([l,f,fmt]) => {
+    let delta = '';
+    if (p && p[f]) { const ch = f === 'margin_pct' ? (k[f]-p[f]).toFixed(1) + ' pts' : (100*(k[f]-p[f])/p[f]).toFixed(1) + '%';
+      const upv = k[f] >= p[f]; delta = `<div class="d ${upv?'up':'down'}">${upv?'▲':'▼'} ${ch} vs ${year-1}</div>`; }
+    return `<div class="card kpi"><div class="l">${l} (${year})</div><div class="v">${fmt(k[f])}</div>${delta}</div>`;
+  }).join('');
+
+  chart('cMonthly', {type:'line', data:{labels:d.monthly.map(r=>r.month), datasets:[
+    {label:'Revenue', data:d.monthly.map(r=>r.revenue), borderColor:PALETTE[0], tension:.25},
+    {label:'Profit', data:d.monthly.map(r=>r.profit), borderColor:PALETTE[1], tension:.25}]},
+    options:{scales:{y:{ticks:{callback:money}}}}});
+  chart('cRegion', {type:'bar', data:{labels:d.region_half.map(r=>`${r.region} (${r.h2_vs_h1_pct>0?'+':''}${r.h2_vs_h1_pct}%)`), datasets:[
+    {label:'H1', data:d.region_half.map(r=>r.h1), backgroundColor:'#93c5fd'},
+    {label:'H2', data:d.region_half.map(r=>r.h2), backgroundColor:PALETTE[0]}]}, options:{scales:{y:{ticks:{callback:money}}}}});
+  chart('cCat', {type:'bar', data:{labels:d.category.map(r=>r.category), datasets:[
+    {label:'Revenue', data:d.category.map(r=>r.revenue), backgroundColor:PALETTE[0], yAxisID:'y'},
+    {label:'Margin %', data:d.category.map(r=>r.margin_pct), type:'line', borderColor:PALETTE[2], yAxisID:'y1'}]},
+    options:{scales:{y:{ticks:{callback:money}}, y1:{position:'right', grid:{drawOnChartArea:false}}}}});
+  const segs = [...new Set(d.segment_channel.map(r=>r.segment))], chans = [...new Set(d.segment_channel.map(r=>r.channel))];
+  chart('cSeg', {type:'bar', data:{labels:segs, datasets:chans.map((c,i)=>({label:c, backgroundColor:PALETTE[i],
+    data:segs.map(s=>(d.segment_channel.find(r=>r.segment===s&&r.channel===c)||{}).revenue||0)}))},
+    options:{scales:{x:{stacked:true}, y:{stacked:true, ticks:{callback:money}}}}});
+  const maxDisc = Math.max(...d.reps.map(r=>r.avg_discount));
+  document.getElementById('reps').innerHTML = '<table><tr><th>Rep</th><th>Region</th><th>Revenue</th><th>Avg disc.</th><th>Margin</th></tr>' +
+    d.reps.map(r=>`<tr><td>${r.rep_id}</td><td>${r.region}</td><td>${money(r.revenue)}</td><td class="${r.avg_discount===maxDisc?'flag':''}">${r.avg_discount}%</td><td>${r.margin_pct}%</td></tr>`).join('') + '</table>';
+}
+
+const EXAMPLES = ['Which region had the highest revenue in 2024?','Top 5 products by profit in 2024','Profit margin by category','Monthly revenue of the South region in 2024','Which sales rep gives the highest average discount?'];
+document.getElementById('chips').innerHTML = EXAMPLES.map(e=>`<span>${esc(e)}</span>`).join('');
+document.querySelectorAll('#chips span').forEach(s => s.onclick = () => { document.getElementById('q').value = s.textContent; ask(); });
+
+async function ask() {
+  const q = document.getElementById('q').value.trim(); if (!q) return;
+  const btn = document.getElementById('go'), out = document.getElementById('result');
+  btn.disabled = true; out.innerHTML = '<p class="meta">Thinking… (local LLM writes SQL, checks it, runs it)</p>';
+  try {
+    const r = await (await fetch('/api/ask', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({question:q})})).json();
+    if (!r.ok) { out.innerHTML = `<p class="down">Could not answer after ${r.attempts} attempts.</p><pre>${esc(r.errors.join('\n'))}</pre>`; return; }
+    let html = `<div class="answer">${esc(r.answer)}</div><table><tr>${r.columns.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>` +
+      r.rows.slice(0,20).map(row=>`<tr>${row.map(v=>`<td>${esc(v ?? '')}</td>`).join('')}</tr>`).join('') + '</table>';
+    const numIdx = r.columns.length === 2 && r.rows.length > 1 && r.rows.every(x => typeof x[1] === 'number');
+    if (numIdx) html += '<canvas id="cAsk" style="margin-top:12px"></canvas>';
+    html += `<details style="margin-top:10px"><summary class="meta">SQL · ${r.attempts} attempt(s) · ${r.latency_s}s</summary><pre>${esc(r.sql)}</pre></details>`;
+    out.innerHTML = html;
+    if (numIdx) chart('cAsk', {type: /month|date|year/i.test(r.columns[0]) ? 'line' : 'bar',
+      data:{labels:r.rows.map(x=>x[0]), datasets:[{label:r.columns[1], data:r.rows.map(x=>x[1]), backgroundColor:PALETTE[0], borderColor:PALETTE[0]}]}});
+  } catch (e) { out.innerHTML = `<p class="down">${esc(e)}</p>`; }
+  finally { btn.disabled = false; }
+}
+document.getElementById('go').onclick = ask;
+document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') ask(); });
+
+document.getElementById('ins').onclick = async () => {
+  const b = document.getElementById('ins'), box = document.getElementById('insights');
+  b.disabled = true; box.textContent = 'Generating…';
+  try { const r = await (await fetch('/api/insights?year=' + year)).json();
+    box.textContent = r.insights + (r.grounded ? '\n\n✓ Every number checked against the data' : '\n\n(LLM text failed the number check, showing computed facts)'); }
+  catch (e) { box.textContent = String(e); } finally { b.disabled = false; }
+};
+document.querySelectorAll('.yr button').forEach(b => b.onclick = () => {
+  year = +b.dataset.y; document.querySelectorAll('.yr button').forEach(x => x.classList.toggle('on', x === b));
+  document.getElementById('insights').textContent = 'Click Generate: a local LLM summarises the numbers on this page.'; loadDashboard();
+});
+loadDashboard();
+</script>
+</body>
+</html>
